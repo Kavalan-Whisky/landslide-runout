@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>山崩運移模擬 Landslide Runout — Voellmy 摩擦與能量線</title>
+<style>
+:root{--bg:#1a140d;--panel:#2a2016;--panel2:#382b1c;--ink:#f5ecdd;--muted:#c9b394;--accent:#ff9f1c;--accent2:#8ac926;--danger:#ff6b6b;--line:#57432a}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:linear-gradient(180deg,#120d08,var(--bg) 240px);color:var(--ink);line-height:1.55}
+header{padding:20px 16px 8px;max-width:1080px;margin:auto}
+h1{margin:0;font-size:clamp(1.5rem,5vw,2.3rem)}
+h1 .en{color:var(--accent2);font-size:.55em;display:block;letter-spacing:.18em;text-transform:uppercase}
+.sub{color:var(--muted);max-width:46em;margin:.5em 0 0}
+main{max-width:1080px;margin:auto;padding:12px 16px 28px;display:grid;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+canvas{width:100%;height:auto;display:block;background:#20180f;border-radius:10px}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px 18px}
+label{display:block;font-size:.92rem;color:var(--muted)}
+label b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent);min-height:32px}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:9px 16px;font-size:.95rem;cursor:pointer;min-height:42px}
+button:hover,button:focus-visible{border-color:var(--accent2);outline:none}
+button.primary{background:var(--accent);color:#2a1a00;border-color:var(--accent);font-weight:700}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px}
+.stat .k{font-size:.8rem;color:var(--muted)}
+.stat .v{font-size:1.35rem;font-weight:700;font-variant-numeric:tabular-nums}
+.stat .u{font-size:.8rem;color:var(--muted);font-weight:400}
+.warn{border-left:4px solid var(--danger);background:#33191a;padding:10px 12px;border-radius:8px}
+details summary{cursor:pointer;font-weight:700}
+code{background:#171008;padding:1px 6px;border-radius:5px}
+footer{max-width:1080px;margin:auto;padding:0 16px 36px;color:var(--muted);font-size:.88rem}
+@media(max-width:560px){.card{padding:11px}button{flex:1 1 auto}}
+</style>
+</head>
+<body>
+<header>
+<h1><span class="en">Landslide Runout Simulator</span>⛰️ 山崩運移模擬：滑多遠、衝多快？</h1>
+<p class="sub">崩塌土石沿坡面加速、在平地靠摩擦煞停。本頁以 <b>Voellmy 摩擦模型</b>（庫倫摩擦 μ + 與流速平方成正比的紊流阻力 ξ）積分質點運動，並對照經典的<b>能量線（fahrböschung）</b>估計 <code>L = H / μ</code>。體積越大、流層越厚，紊流阻力相對越小——這正是大型岩崩能「滑得異常遠」的原因之一。</p>
+</header>
+<main>
+<section class="card">
+<canvas id="board" width="960" height="430" aria-label="山崩運移剖面模擬畫面"></canvas>
+<div class="btnrow">
+<button id="btnPlay" class="primary">▶ 開始模擬</button>
+<button id="btnReset">↺ 重設</button>
+<button id="btnFinish">⏭ 直接算到停止</button>
+</div>
+<div class="btnrow" role="group" aria-label="情境預設">
+<button data-preset="rockfall">預設：小型落石</button>
+<button data-preset="debris">預設：土石流</button>
+<button data-preset="rockslide">預設：大型岩崩</button>
+</div>
+</section>
+
+<section class="card">
+<h2>崩塌與地形參數</h2>
+<div class="controls">
+<label>崩塌體積 <b id="vVol"></b><input type="range" id="rngVol" min="2" max="8" step="0.1" value="5"></label>
+<label>坡高 H <b id="vHeight"></b><input type="range" id="rngHeight" min="30" max="800" step="10" value="250"></label>
+<label>坡面角度 θ <b id="vAngle"></b><input type="range" id="rngAngle" min="15" max="55" step="1" value="35"></label>
+<label>庫倫摩擦 μ <b id="vMu"></b><input type="range" id="rngMu" min="0.05" max="0.8" step="0.01" value="0.25"></label>
+<label>紊流係數 ξ <b id="vXi"></b><input type="range" id="rngXi" min="50" max="2000" step="25" value="500"></label>
+<label>流路寬度 <b id="vWidth"></b><input type="range" id="rngWidth" min="10" max="400" step="5" value="80"></label>
+</div>
+</section>
+
+<section class="card">
+<h2>即時讀數</h2>
+<div class="stats">
+<div class="stat"><div class="k">模擬時間</div><div class="v" id="stTime">0 <span class="u">秒</span></div></div>
+<div class="stat"><div class="k">目前速度</div><div class="v" id="stVel">0 <span class="u">km/h</span></div></div>
+<div class="stat"><div class="k">最高速度</div><div class="v" id="stMaxVel">—</div></div>
+<div class="stat"><div class="k">運移距離 Runout</div><div class="v" id="stRunout">—</div></div>
+<div class="stat"><div class="k">能量線估計 H/μ</div><div class="v" id="stEnergy">—</div></div>
+<div class="stat"><div class="k">視摩擦角 atan(H/L)</div><div class="v" id="stFahr">—</div></div>
+<div class="stat"><div class="k">平均流層厚度</div><div class="v" id="stThick">—</div></div>
+<div class="stat"><div class="k">堆積面積（經驗式）</div><div class="v" id="stArea">—</div></div>
+</div>
+<p class="warn">⚠️ 本頁為<strong>教育用簡化模型</strong>，<strong>不可用於邊坡工程、災害潛勢劃設或疏散決策</strong>。台灣坡地災害資訊請以農業部農村發展及水土保持署土石流及大規模崩塌防災資訊網、中央氣象署豪雨特報為準；山區豪雨時請遠離溪流與陡坡。</p>
+</section>
+
+<section class="card">
+<details>
+<summary>模型說明與簡化假設</summary>
+<ul>
+<li><b>Voellmy 摩擦</b>：沿坡加速度 <code>a = g·(sinθ − μ·cosθ) − g·v²/(ξ·h)</code>，h 為流層厚度。第一項是庫倫（乾）摩擦，第二項是紊流阻力；ξ 越大阻力越小。雪崩工程（瑞士 SLF）與岩崩模擬軟體（如 RAMMS）皆採此型式。</li>
+<li><b>體積效應</b>：流層厚度由體積與流路寬度推估（<code>h ≈ √(V/W)/4</code> 量級），體積越大 h 越厚、紊流阻力項越小，運移越遠——對應觀測到的「體積越大、視摩擦角越小」現象。</li>
+<li><b>能量線</b>：質點自坡頂沿斜率 μ 的直線滑至停止的水平距離 <code>L = H/μ</code>，視摩擦角 <code>atan(H/L)</code>。小型落石約 30° 以上，大型岩崩可低至 10° 以下。</li>
+<li><b>堆積面積</b>：採經驗縮放 <code>A ≈ 20·V^(2/3)</code>（Griswold &amp; Iverson 型式，量級參考）。</li>
+<li><b>地形</b>：單一等坡角坡面接水平平地，坡趾以圓弧平滑過渡；質點（深度平均）近似，不解析流體內部變形。</li>
+<li><b>未包含</b>：夾帶侵蝕（entrainment）、孔隙水壓、彎道超高與側向擴散、障礙物、材料粒徑與含水量變化、啟動機制（降雨/地震觸發）。實際運移距離可差數倍。</li>
+</ul>
+</details>
+</section>
+</main>
+<footer>
+<p><strong>免責聲明</strong>：本網站為非營利教育用途之簡化模擬，數值僅供學習量級概念，不構成工程設計、災害潛勢或疏散建議。坡地災害官方資訊：農業部農村發展及水土保持署、中央氣象署（www.cwa.gov.tw）。模型：Voellmy 摩擦、能量線 H/μ、面積–體積經驗縮放。</p>
+</footer>
+<script>
+"use strict";
+var G=9.81;
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+/* ---------- analytic helpers ---------- */
+function energyLineRunout(H,mu){return mu>0?H/mu:Infinity;}          /* horizontal m */
+function fahrboschungDeg(H,L){return L>0?Math.atan2(H,L)*180/Math.PI:90;}
+function flowThickness(volume,width){ /* m, order-of-magnitude from V & channel width */
+  return clamp(Math.sqrt(volume/Math.max(1,width))/4,0.2,60);
+}
+function depositArea(volume){return 20*Math.pow(volume,2/3);}        /* m^2 empirical */
+function terminalVelocity(thetaDeg,mu,xi,h){ /* steady v on infinite slope, Voellmy */
+  var th=thetaDeg*Math.PI/180, drive=Math.sin(th)-mu*Math.cos(th);
+  if(drive<=0)return 0;
+  return Math.sqrt(xi*h*drive);
+}
+function willSlide(thetaDeg,mu){return Math.tan(thetaDeg*Math.PI/180)>mu;}
+/* terrain: slope of angle theta from height H down to toe, then flat.
+   x horizontal (m), ground elevation y(x). Slope run = H/tan(theta). */
+function slopeRun(p){return p.height/Math.tan(p.angleDeg*Math.PI/180);}
+function groundY(x,p){
+  var run=slopeRun(p);
+  if(x>=run)return 0;
+  /* smooth toe: blend last 15% with cosine */
+  var y=p.height-x*Math.tan(p.angleDeg*Math.PI/180);
+  var toeStart=run*0.85;
+  if(x>toeStart){var f=(x-toeStart)/(run-toeStart);y*=0.5*(1+Math.cos(Math.PI*f));}
+  return Math.max(0,y);
+}
+function groundSlopeDeg(x,p){ /* local inclination, positive descending */
+  var d=2,dy=groundY(x-d,p)-groundY(x+d,p);
+  return Math.atan2(dy,2*d)*180/Math.PI;
+}
+/* ---------- depth-averaged point-mass Voellmy integration ---------- */
+function createSim(p){
+  var h=flowThickness(p.volume,p.width);
+  return {p:p,h:h,x:0,y:p.height,v:0,t:0,steps:0,maxV:0,stopped:false,
+          trail:[{x:0,y:p.height,v:0}],runout:null};
+}
+function accel(s){
+  var p=s.p,th=groundSlopeDeg(s.x,p)*Math.PI/180;
+  var a=G*(Math.sin(th)-p.mu*Math.cos(th))-G*s.v*s.v/(p.xi*s.h);
+  return a;
+}
+function stepSim(s,seconds){
+  var dt=0.02,n=Math.max(1,Math.round(seconds/dt));
+  for(var k=0;k<n&&!s.stopped;k++){
+    var a=accel(s);
+    var th=groundSlopeDeg(s.x,s.p)*Math.PI/180;
+    if(s.v<=0&&a<=0){ /* static: friction holds (or never starts) */
+      if(s.t===0||th<0.5*Math.PI/180){s.stopped=true;s.runout=s.x;break;}
+    }
+    s.v=Math.max(0,s.v+a*dt);
+    var dx=s.v*Math.cos(th)*dt;
+    s.x+=dx;s.y=groundY(s.x,s.p);s.t+=dt;s.steps++;
+    if(s.v>s.maxV)s.maxV=s.v;
+    if(s.steps%10===0)s.trail.push({x:s.x,y:s.y,v:s.v});
+    if(s.v<0.05&&s.t>0.5&&groundSlopeDeg(s.x,s.p)<2){s.v=0;s.stopped=true;s.runout=s.x;}
+    if(s.t>600){s.stopped=true;s.runout=s.x;}
+  }
+  return s;
+}
+function simulate(p){var s=createSim(p);stepSim(s,600);return s;}
+function summarize(p){
+  var s=simulate(p);
+  return {thickness:s.h,maxVelocity:s.maxV,runout:s.runout!=null?s.runout:s.x,
+    energyLine:energyLineRunout(p.height,p.mu),
+    fahrDeg:fahrboschungDeg(p.height,s.runout!=null?s.runout:s.x),
+    depositAreaM2:depositArea(p.volume),duration:s.t,
+    terminalV:terminalVelocity(p.angleDeg,p.mu,p.xi,s.h),slides:willSlide(p.angleDeg,p.mu)};
+}
+var PRESETS={
+  rockfall:{volume:100,height:120,angleDeg:40,mu:0.55,xi:300,width:15},
+  debris:{volume:50000,height:300,angleDeg:28,mu:0.18,xi:600,width:40},
+  rockslide:{volume:20000000,height:600,angleDeg:32,mu:0.12,xi:900,width:250}
+};
+var DEFAULT_PARAMS={volume:100000,height:250,angleDeg:35,mu:0.25,xi:500,width:80};
+
+/* ---------- UI ---------- */
+var state={params:Object.assign({},DEFAULT_PARAMS),sim:null,playing:false,raf:0,lastTs:0,summary:null};
+function $(id){return document.getElementById(id);}
+function readParams(){
+  state.params={volume:Math.pow(10,parseFloat($("rngVol").value)),
+    height:parseFloat($("rngHeight").value),angleDeg:parseFloat($("rngAngle").value),
+    mu:parseFloat($("rngMu").value),xi:parseFloat($("rngXi").value),
+    width:parseFloat($("rngWidth").value)};
+  return state.params;
+}
+function fmt(n,d){return n.toLocaleString("zh-Hant",{minimumFractionDigits:d||0,maximumFractionDigits:d||0});}
+function fmtVol(v){
+  if(v>=1e8)return fmt(v/1e8,2)+" 億 m³";
+  if(v>=1e4)return fmt(v/1e4,1)+" 萬 m³";
+  return fmt(v)+" m³";
+}
+function refreshLabels(){
+  var p=readParams();
+  $("vVol").textContent=fmtVol(p.volume);
+  $("vHeight").textContent=fmt(p.height)+" m";
+  $("vAngle").textContent=p.angleDeg+"°";
+  $("vMu").textContent=p.mu.toFixed(2);
+  $("vXi").textContent=fmt(p.xi)+" m/s²";
+  $("vWidth").textContent=fmt(p.width)+" m";
+  state.summary=summarize(p);
+  var s=state.summary;
+  $("stMaxVel").innerHTML=fmt(s.maxVelocity*3.6)+" <span class='u'>km/h</span>";
+  $("stRunout").innerHTML=(s.runout>=1000?fmt(s.runout/1000,2)+" <span class='u'>km</span>":fmt(s.runout)+" <span class='u'>m</span>");
+  $("stEnergy").innerHTML=fmt(s.energyLine)+" <span class='u'>m</span>";
+  $("stFahr").innerHTML=fmt(s.fahrDeg,1)+"°";
+  $("stThick").innerHTML=fmt(s.thickness,1)+" <span class='u'>m</span>";
+  $("stArea").innerHTML=(s.depositAreaM2>=1e6?fmt(s.depositAreaM2/1e6,2)+" <span class='u'>km²</span>":fmt(s.depositAreaM2/1e4,1)+" <span class='u'>公頃</span>");
+}
+function reset(){readParams();state.sim=createSim(state.params);state.playing=false;$("btnPlay").textContent="▶ 開始模擬";draw();refreshStats();}
+function refreshStats(){
+  if(!state.sim)return;
+  $("stTime").innerHTML=fmt(state.sim.t,1)+" <span class='u'>秒</span>";
+  $("stVel").innerHTML=fmt(state.sim.v*3.6)+" <span class='u'>km/h</span>"+(state.sim.stopped?"（已停止）":"");
+}
+function draw(){
+  var cv=$("board");if(!cv||!state.sim)return;
+  var ctx=null;try{ctx=cv.getContext("2d");}catch(e){}
+  if(!ctx)return;
+  var W=cv.width,H=cv.height,s=state.sim,p=state.params,sum=state.summary||summarize(p);
+  ctx.clearRect(0,0,W,H);
+  var sky=ctx.createLinearGradient(0,0,0,H);sky.addColorStop(0,"#3a2c1a");sky.addColorStop(1,"#1c140b");
+  ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+  var xMax=Math.max(sum.energyLine,sum.runout,slopeRun(p))*1.12+50;
+  var yMax=p.height*1.18+20, padL=46,padB=42,padT=34;
+  function X(x){return padL+(x/xMax)*(W-padL-16);}
+  function Y(y){return H-padB-(y/yMax)*(H-padB-padT);}
+  /* energy line from crest at slope mu */
+  ctx.setLineDash([6,5]);ctx.strokeStyle="#8ac926";ctx.lineWidth=1.6;
+  ctx.beginPath();ctx.moveTo(X(0),Y(p.height));ctx.lineTo(X(sum.energyLine),Y(0));ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle="#8ac926";ctx.font="12px system-ui,sans-serif";
+  ctx.fillText("能量線 H/μ = "+fmt(sum.energyLine)+" m",X(sum.energyLine*0.55),Y(p.height*0.42)-6);
+  /* terrain */
+  ctx.beginPath();ctx.moveTo(X(0),H-padB+26);
+  for(var x=0;x<=xMax;x+=xMax/160)ctx.lineTo(X(x),Y(groundY(x,p)));
+  ctx.lineTo(X(xMax),H-padB+26);ctx.closePath();
+  ctx.fillStyle="#4a3823";ctx.fill();
+  ctx.strokeStyle="#c9a86a";ctx.lineWidth=2;ctx.stroke();
+  /* deposit zone estimate */
+  if(s.stopped||s.x>slopeRun(p)){
+    var depLen=clamp(sum.depositAreaM2/Math.max(10,p.width),20,xMax*0.6);
+    var d0=Math.max(slopeRun(p),s.x-depLen);
+    ctx.fillStyle="rgba(255,159,28,0.35)";
+    ctx.fillRect(X(d0),Y(0)-7,X(s.x)-X(d0),7);
+  }
+  /* trail */
+  ctx.strokeStyle="rgba(255,209,102,.8)";ctx.lineWidth=2;ctx.beginPath();
+  s.trail.forEach(function(pt,i){if(i===0)ctx.moveTo(X(pt.x),Y(pt.y));else ctx.lineTo(X(pt.x),Y(pt.y));});
+  ctx.stroke();
+  /* moving mass: blob sized by thickness */
+  var r=clamp(6+s.h*1.1,8,34);
+  ctx.beginPath();ctx.arc(X(s.x),Y(s.y)-r*0.55,r,0,Math.PI*2);
+  ctx.fillStyle=s.stopped?"#9c7b4f":"#ff9f1c";ctx.fill();
+  ctx.strokeStyle="#ffe1b3";ctx.lineWidth=1.5;ctx.stroke();
+  /* labels */
+  ctx.fillStyle="#f5ecdd";ctx.font="13px system-ui,sans-serif";
+  ctx.fillText("崩塌源頭 H="+fmt(p.height)+" m",X(0)+4,Y(p.height)-10);
+  ctx.fillText("坡趾",X(slopeRun(p))-12,Y(0)+20);
+  ctx.fillText("θ="+p.angleDeg+"°",X(slopeRun(p)*0.45),Y(p.height*0.55)+22);
+  ctx.fillStyle="#c9b394";ctx.font="12px system-ui,sans-serif";
+  ctx.fillText("水平距離（m）→  運移 "+fmt(s.x)+" m · 速度 "+fmt(s.v*3.6)+" km/h"+(s.stopped?" · 已停止":""),padL,H-10);
+  if(!willSlide(p.angleDeg,p.mu)){
+    ctx.fillStyle="#ff6b6b";ctx.font="bold 15px system-ui,sans-serif";
+    ctx.fillText("\u6469\u64e6\u8db3\u4ee5\u6291\u4f4f\uff0c\u8cea\u9ede\u4e0d\u6703\u555f\u52d5",padL,24);
+  }
+}
+function frame(ts){
+  if(!state.playing)return;
+  var dtReal=state.lastTs?Math.min(0.1,(ts-state.lastTs)/1000):0.016;
+  state.lastTs=ts;
+  stepSim(state.sim,dtReal*2.5); /* 2.5x slow-motion-ish playback */
+  draw();refreshStats();
+  if(state.sim.stopped){setPlaying(false);return;}
+  if(typeof requestAnimationFrame==="function")state.raf=requestAnimationFrame(frame);
+}
+function setPlaying(on){
+  if(on&&state.sim&&state.sim.stopped)reset();
+  state.playing=on;state.lastTs=0;
+  $("btnPlay").textContent=on?"⏸ 暫停":"▶ 開始模擬";
+  if(on&&typeof requestAnimationFrame==="function")state.raf=requestAnimationFrame(frame);
+}
+function applyPreset(name){
+  var pr=PRESETS[name];if(!pr)return;
+  $("rngVol").value=Math.log10(pr.volume);$("rngHeight").value=pr.height;
+  $("rngAngle").value=pr.angleDeg;$("rngMu").value=pr.mu;$("rngXi").value=pr.xi;$("rngWidth").value=pr.width;
+  refreshLabels();reset();
+}
+function init(){
+  ["rngVol","rngHeight","rngAngle","rngMu","rngXi","rngWidth"].forEach(function(id){
+    $(id).addEventListener("input",function(){refreshLabels();reset();});
+  });
+  $("btnPlay").addEventListener("click",function(){setPlaying(!state.playing);});
+  $("btnReset").addEventListener("click",reset);
+  $("btnFinish").addEventListener("click",function(){setPlaying(false);stepSim(state.sim,600);draw();refreshStats();});
+  var btns=document.querySelectorAll("[data-preset]");
+  for(var i=0;i<btns.length;i++)(function(b){b.addEventListener("click",function(){applyPreset(b.getAttribute("data-preset"));});})(btns[i]);
+  refreshLabels();reset();
+}
+init(); /* script is at end of body: DOM ready */
+
+window.__app={G:G,energyLineRunout:energyLineRunout,fahrboschungDeg:fahrboschungDeg,
+  flowThickness:flowThickness,depositArea:depositArea,terminalVelocity:terminalVelocity,
+  willSlide:willSlide,slopeRun:slopeRun,groundY:groundY,groundSlopeDeg:groundSlopeDeg,
+  createSim:createSim,stepSim:stepSim,simulate:simulate,summarize:summarize,
+  PRESETS:PRESETS,DEFAULT_PARAMS:DEFAULT_PARAMS,state:state,applyPreset:applyPreset,reset:reset};
+</script>
+</body>
+</html>
